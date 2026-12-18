@@ -25,7 +25,7 @@ self.fetch=async (input,opts)=>{
    }catch(e){if(attempt)throw Error(name+' · '+e.message)}
   }
   chunks.push(bytes);loaded+=length;
-  postMessage({stage:'Загрузка Whisper · '+Math.round(loaded/total*100)+'%',progress:.35+.23*loaded/total});
+  postMessage({stage:'Загрузка модели вокала · '+Math.round(loaded/total*100)+'%',progress:.35+.23*loaded/total});
  }
  return new Response(new Blob(chunks),{headers:{'Content-Type':'application/octet-stream','Content-Length':String(sizes[name].reduce((a,b)=>a+b,0))}});
 };
