@@ -1,0 +1,70 @@
+// Word boundaries returned by Whisper can overlap or run backwards at window seams.
+// Repair only the conflicting run by least-squares monotone regression.
+export function orderedStarts(values,limit){
+ const groups=[],gap=Math.min(.035,limit/(values.length*2))
+ for(let i=0;i<values.length;i++){
+  const t=values[i]
+  groups.push({v:Math.max(0,Math.min(limit-values.length*gap,t-i*gap)),n:1})
+  while(groups.length>1&&groups.at(-2).v>groups.at(-1).v){
+   const b=groups.pop(),a=groups.pop()
+   groups.push({v:(a.v*a.n+b.v*b.n)/(a.n+b.n),n:a.n+b.n})
+  }
+ }
+ return groups.flatMap(({v,n})=>Array(n).fill(v)).map((v,i)=>v+i*gap)
+}
+export function activity(pcm,sr=16000){
+ const hop=Math.round(sr*.01),rms=new Float32Array(Math.ceil(pcm.length/hop))
+ let peak=0
+ for(let i=0;i<rms.length;i++){
+  let sum=0
+  for(let j=i*hop;j<Math.min(pcm.length,(i+1)*hop);j++)sum+=pcm[j]*pcm[j]
+  rms[i]=Math.sqrt(sum/hop)
+  peak=Math.max(peak,rms[i])
+ }
+ const threshold=Math.max(1e-5,peak*.013)
+ return {rms,threshold}
+}
+const ms=x=>Math.round(x*1000)/1000
+export function wordGrid(chunks,pcm){
+ const duration=pcm.length/16000
+ const {rms,threshold}=activity(pcm)
+ const words=chunks.filter(c=>c.text?.trim()&&Number.isFinite(c.timestamp?.[0])&&c.timestamp[0]<duration+.2)
+ if(!words.length)return []
+ const starts=orderedStarts(words.map(w=>w.timestamp[0]),duration)
+ const items=[]
+ for(let i=0;i<words.length;i++){
+  const raw=words[i],text=raw.text.trim().replace(/\s+/gu,' ')
+  const next=starts[i+1]??duration
+  let start=starts[i],end=raw.timestamp[1]
+  if(!Number.isFinite(end)||end<=start+.025)end=next
+  end=Math.min(end,next)
+  // Remove leading and trailing silence only when there is audible support.
+  let a=Math.floor(start*100),b=Math.min(rms.length,Math.ceil(end*100))-1
+  while(a<=b&&rms[a]<threshold)a++
+  while(b>=a&&rms[b]<threshold)b--
+  if(a>b)continue
+  if(a/100-start>.1)start=Math.max(start,a/100-.045)
+  if(end-(b+1)/100>.15)end=Math.min(end,(b+1)/100+.06)
+  if(ms(end)<=ms(start))continue
+  if(!/[\p{L}\p{N}]/u.test(text)){
+   if(items.length&&/^[.,?!:;…]+$/u.test(text))items.at(-1).text+=text
+   continue
+  }
+  items.push({text,start:ms(start),end:ms(end),space:/^\s/u.test(raw.text)})
+ }
+ const lines=[]
+ let current
+ for(const word of items){
+  const prev=current?.words.at(-1)
+  if(!current||word.start-prev.end>.55||word.end-current.start>7.5||current.text.length+word.text.length>68||
+    /[.?!…。！？][»”"]?$/u.test(prev.text)&&current.words.length>=2||
+    current.words.length>=6&&(/[,;:]$/u.test(prev.text)||word.start-prev.end>.22)){
+   current={text:'',start:word.start,end:word.end,words:[]};lines.push(current)
+  }
+  const join=current.text&&(word.space||!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(word.text))?' ':''
+  current.text+=join
+  current.words.push({text:word.text,char:current.text.length,start:word.start,end:word.end})
+  current.text+=word.text;current.end=word.end
+ }
+ return lines
+}

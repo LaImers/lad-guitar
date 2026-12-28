@@ -1,3 +1,4 @@
+import {wordGrid} from './word-grid.js'
 import {env,pipeline} from './transformers.min.js';
 env.allowLocalModels=true;
 env.allowRemoteModels=false;
@@ -43,7 +44,7 @@ function prepare(pcm){
  }
  return true
 }
-self.onmessage=async({data:{pcm,lang,alternate=false}})=>{
+self.onmessage=async({data:{pcm,lang,alternate=false,precision=true}})=>{
  try{
   if(!prepare(pcm)){postMessage({text:''});return}
   let part=0
@@ -53,7 +54,21 @@ self.onmessage=async({data:{pcm,lang,alternate=false}})=>{
   const count=Math.max(1,Math.ceil((duration-2*stride)/(windowSize-2*stride)))
   const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)})
   report()
-  const out=await model(pcm,{chunk_callback:()=>{part++;report()},chunk_length_s:windowSize,stride_length_s:stride,return_timestamps:true,task:'transcribe',...(lang==='auto'?{}:{language:lang})})
+  const options={chunk_callback:()=>{part++;report()},chunk_length_s:windowSize,stride_length_s:stride,task:'transcribe',...(lang==='auto'?{}:{language:lang})}
+  const format=rows=>rows.map(({start,end,text},i)=>(i+1)+'\n'+stamp(start)+' --> '+stamp(end)+'\n'+text).join('\n\n')
+  if(precision){
+   try{
+    const out=await model(pcm,{...options,return_timestamps:'word'})
+    const rows=wordGrid(out.chunks,pcm)
+    if(rows.length){
+     postMessage({text:format(rows),marks:rows})
+     return
+    }
+   }catch{
+    part=0;postMessage({stage:'Метки слов недоступны · проверяем строки',progress:.6})
+   }
+  }
+  const out=await model(pcm,{...options,return_timestamps:true})
   const lines=[]
   for(const [i,row] of out.chunks.entries()){
    const [start,finish]=row.timestamp
