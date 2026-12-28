@@ -1,6 +1,6 @@
 const scope = self.registration.scope
 const prefix = 'lad-shell-' + new URL(scope).pathname + '-'
-const version = prefix + 'index-Da8rKn5c.css-index-XiXC8Gb4.js'
+const version = prefix + 'index-CbOhdjm9.css-index-Dq8itKYf.js'
 const manifest = new URL('offline-assets.json',scope).href
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const r=await fetch(manifest,{cache:'no-store'})

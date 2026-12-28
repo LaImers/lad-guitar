@@ -32,20 +32,41 @@ self.fetch=async (input,opts)=>{
 env.backends.onnx.wasm.numThreads=1;
 env.backends.onnx.wasm.wasmPaths=new URL('./',self.location.href).href;
 const stamp=t=>new Date(Math.round(t*1000)).toISOString().slice(11,23).replace('.',',');
-self.onmessage=async({data:{pcm,lang}})=>{
+// Keep a short recording intact. For longer vocals use overlapping windows.
+function prepare(pcm){
+ let peak=0,power=0
+ for(let i=0;i<pcm.length;i++){peak=Math.max(peak,Math.abs(pcm[i]));power+=pcm[i]*pcm[i]}
+ if(!pcm.length||peak<1e-5||power/pcm.length<1e-11)return false
+ if(peak<.5){
+  const gain=Math.min(32,.82/peak)
+  for(let i=0;i<pcm.length;i++)pcm[i]*=gain
+ }
+ return true
+}
+self.onmessage=async({data:{pcm,lang,alternate=false}})=>{
  try{
-  let part=0;
-  const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true});
-  const duration=pcm.length/16000;
-  const count=Math.max(1,Math.ceil((duration-6)/12));
-  const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)});
-  report();
-  const out=await model(pcm,{chunk_callback:()=>{part++;report()},chunk_length_s:18,stride_length_s:3,return_timestamps:true,task:'transcribe',...(lang==='auto'?{}:{language:lang})});
-  const text=out.chunks.map(({timestamp:[a,b],text},i,arr)=>{
-   const end=b??arr[i+1]?.timestamp[0]??pcm.length/16000;
-   if(a==null||end<=a||!text.trim())return '';
-   return (i+1)+'\n'+stamp(a)+' --> '+stamp(end)+'\n'+text.trim();
-  }).filter(Boolean).join('\n\n');
-  postMessage({text});
+  if(!prepare(pcm)){postMessage({text:''});return}
+  let part=0
+  const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true})
+  const duration=pcm.length/16000
+  const windowSize=alternate?16:lang==='ru'?28:18,stride=alternate||lang!=='ru'?3:4
+  const count=Math.max(1,Math.ceil((duration-2*stride)/(windowSize-2*stride)))
+  const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)})
+  report()
+  const out=await model(pcm,{chunk_callback:()=>{part++;report()},chunk_length_s:windowSize,stride_length_s:stride,return_timestamps:true,task:'transcribe',...(lang==='auto'?{}:{language:lang})})
+  const lines=[]
+  for(const [i,row] of out.chunks.entries()){
+   const [start,finish]=row.timestamp
+   const a=Math.max(0,start??0),b=Math.min(duration,finish??out.chunks[i+1]?.timestamp[0]??duration)
+   const text=row.text.trim().replace(/\s+/gu,' ')
+   if(start==null||a>=b||!text||!/[\p{L}\p{N}]/u.test(text))continue
+   let audible=false
+   for(let j=Math.floor(a*16000);j<b*16000;j++)if(Math.abs(pcm[j])>.0001){audible=true;break}
+   if(!audible)continue
+   const prev=lines.at(-1)
+   if(prev&&prev.text.toLowerCase()===text.toLowerCase()&&a<prev.end-.12){prev.end=Math.max(b,prev.end);continue}
+   lines.push({start:a,end:b,text})
+  }
+  postMessage({text:lines.map(({start,end,text},i)=>(i+1)+'\n'+stamp(start)+' --> '+stamp(end)+'\n'+text).join('\n\n')})
  }catch(e){postMessage({error:String(e.message||e).slice(0,170)})}
-};
+}
