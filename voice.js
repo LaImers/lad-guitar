@@ -45,7 +45,7 @@ function prepare(pcm){
  }
  return true
 }
-self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true}})=>{
+self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true,windows=null}})=>{
  try{
   let entrance=null
   if(focus){
@@ -61,7 +61,11 @@ self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true}}
   let part=0
   const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true})
   const windowSize=alternate?16:lang==='ru'?28:18,stride=alternate||lang!=='ru'?3:4
-  const spans=!alternate?phraseWindows(pcm):[[0,pcm.length]]
+  const spans=windows?.length?windows.flatMap(([l,r])=>{
+   const begin=Math.max(0,l),end=Math.min(pcm.length,r)
+   if(end-begin<3200)return []
+   return phraseWindows(pcm.subarray(begin,end)).map(([a,b])=>[a+begin,b+begin])
+  }):!alternate?phraseWindows(pcm):[[0,pcm.length]]
   const count=spans.reduce((n,[a,b])=>n+Math.max(1,Math.ceil(((b-a)/16000-2*stride)/(windowSize-2*stride))),0)
   const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)})
   report()
