@@ -1,5 +1,5 @@
 import {focusVoice,vocalEntrance} from './focus.js'
-import {wordGrid} from './word-grid.js'
+import {wordGrid,phraseWindows,shiftGrid} from './word-grid.js'
 import {env,pipeline} from './transformers.min.js';
 env.allowLocalModels=true;
 env.allowRemoteModels=false;
@@ -60,39 +60,46 @@ self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true}}
   if(!prepare(pcm)){postMessage({text:''});return}
   let part=0
   const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true})
-  const duration=pcm.length/16000
   const windowSize=alternate?16:lang==='ru'?28:18,stride=alternate||lang!=='ru'?3:4
-  const count=Math.max(1,Math.ceil((duration-2*stride)/(windowSize-2*stride)))
+  const spans=!alternate?phraseWindows(pcm):[[0,pcm.length]]
+  const count=spans.reduce((n,[a,b])=>n+Math.max(1,Math.ceil(((b-a)/16000-2*stride)/(windowSize-2*stride))),0)
   const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)})
   report()
   const options={chunk_callback:()=>{part++;report()},chunk_length_s:windowSize,stride_length_s:stride,task:'transcribe',...(lang==='auto'?{}:{language:lang})}
   const format=rows=>rows.map(({start,end,text},i)=>(i+1)+'\n'+stamp(start)+' --> '+stamp(end)+'\n'+text).join('\n\n')
-  if(precision){
-   try{
-    const out=await model(pcm,{...options,return_timestamps:'word'})
-    const rows=wordGrid(out.chunks,pcm,entrance)
-    if(rows.length){
-     postMessage({text:format(rows),marks:rows})
-     return
+  const rows=[]
+  for(const [a,b] of spans){
+   const clip=pcm.subarray(a,b)
+   if(!clip.some(v=>Math.abs(v)>.0001)){part++;report();continue}
+   const previousPart=part
+   if(precision){
+    try{
+     const out=await model(clip,{...options,return_timestamps:'word'})
+     const intro=a===0?entrance:focus?vocalEntrance(clip):null
+     const marked=wordGrid(out.chunks,clip,intro)
+     if(marked.length){
+      rows.push(...shiftGrid(marked,a))
+      continue
+     }
+    }catch{
+     postMessage({stage:'Метки слов недоступны · проверяем строки',progress:.59+.39*Math.min(part/count,1)})
     }
-   }catch{
-    part=0;postMessage({stage:'Метки слов недоступны · проверяем строки',progress:.6})
+    part=previousPart
+   }
+   // Retry only this interval. A failed window cannot discard earlier word times.
+   const out=await model(clip,{...options,return_timestamps:true})
+   const limit=clip.length/16000
+   for(const [i,row] of out.chunks.entries()){
+    const [start,finish]=row.timestamp
+    const l=Math.max(0,start??0),r=Math.min(limit,finish??out.chunks[i+1]?.timestamp[0]??limit)
+    const text=row.text.trim().replace(/\s+/gu,' ')
+    if(start==null||!Number.isFinite(l+r)||l>=r||!text||!/[\p{L}\p{N}]/u.test(text))continue
+    if(!clip.subarray(Math.floor(l*16000),Math.ceil(r*16000)).some(v=>Math.abs(v)>.0001))continue
+    const t=l+a/16000,end=r+a/16000,prev=rows.at(-1)
+    if(prev&&prev.text.toLowerCase()===text.toLowerCase()&&t<prev.end-.12){prev.end=Math.max(end,prev.end);continue}
+    rows.push({start:t,end,text})
    }
   }
-  const out=await model(pcm,{...options,return_timestamps:true})
-  const lines=[]
-  for(const [i,row] of out.chunks.entries()){
-   const [start,finish]=row.timestamp
-   const a=Math.max(0,start??0),b=Math.min(duration,finish??out.chunks[i+1]?.timestamp[0]??duration)
-   const text=row.text.trim().replace(/\s+/gu,' ')
-   if(start==null||a>=b||!text||!/[\p{L}\p{N}]/u.test(text))continue
-   let audible=false
-   for(let j=Math.floor(a*16000);j<b*16000;j++)if(Math.abs(pcm[j])>.0001){audible=true;break}
-   if(!audible)continue
-   const prev=lines.at(-1)
-   if(prev&&prev.text.toLowerCase()===text.toLowerCase()&&a<prev.end-.12){prev.end=Math.max(b,prev.end);continue}
-   lines.push({start:a,end:b,text})
-  }
-  postMessage({text:lines.map(({start,end,text},i)=>(i+1)+'\n'+stamp(start)+' --> '+stamp(end)+'\n'+text).join('\n\n')})
+  postMessage({text:format(rows),marks:precision?rows.filter(r=>r.words?.length):undefined})
  }catch(e){postMessage({error:String(e.message||e).slice(0,170)})}
 }

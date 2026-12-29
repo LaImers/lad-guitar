@@ -73,3 +73,69 @@ export function wordGrid(chunks,pcm,entrance=null){
  }
  return lines
 }
+
+// Split only across sustained valleys. Offsets are source samples, so rounding
+// errors cannot accumulate between windows. Dense passages retain overlap.
+export function phraseWindows(pcm){
+ const rate=16000,hop=320
+ if(pcm.length<=18*rate)return [[0,pcm.length]]
+ const levels=[]
+ for(let a=0;a<pcm.length;a+=hop){
+  let sum=0
+  for(let i=a;i<a+hop&&i<pcm.length;i++){
+   const band=pcm[i]-(pcm[i-5]||0)
+   sum+=band*band+.008*pcm[i]*pcm[i]
+  }
+  levels.push(Math.sqrt(sum/hop))
+ }
+ // Prefer near-silence over scored valleys, keeping at least four seconds
+ // per call. Split the intervening audio by the same pause rule below.
+ const cuts=[0]
+ for(let i=0;i<levels.length;i++){
+  if(levels[i]>.00002)continue
+  const start=i
+  while(i<levels.length&&levels[i]<=.00002)i++
+  const at=Math.floor((i+start)*.5)*hop
+  if(i-start>=19&&at-cuts.at(-1)>=4*rate&&pcm.length-at>=4*rate)cuts.push(at)
+ }
+ if(cuts.length>1){
+  cuts.push(pcm.length)
+  return cuts.slice(1).flatMap((b,i)=>{
+   const a=cuts[i]
+   let head=a,tail=b
+   while(tail-head>rate&&levels[Math.floor(head/hop)]<=.00002)head+=hop
+   while(tail-head>rate&&levels[Math.floor((tail-1)/hop)]<=.00002)tail-=hop
+   return phraseWindows(pcm.subarray(head,tail)).map(([x,y])=>[head+x,head+y])
+  })
+ }
+ const ranges=[]
+ let begin=0,probe=0
+ while(levels.length-probe>900){
+  const limit=Math.min(probe+732,levels.length-310)
+  const sorted=levels.slice(probe,limit+100).sort((a,b)=>a-b)
+  const ref=sorted[Math.floor(sorted.length*.88)]
+  let best=Infinity,cut=0
+  for(let i=probe+370;i<=limit;i++){
+   let wide=0,near=0
+   for(let j=-13;j<=13;j++){
+    const v=levels[i+j]
+    wide+=v
+    if(Math.abs(j)<=4)near+=v
+   }
+   if(near/9>ref*.14||wide/27>ref*.26)continue
+   const score=wide/27+near/9+levels.slice(i-16,i+17).reduce((a,b)=>a+b)/66+ref*.09*Math.abs(i-probe-535)/250
+   if(score<best){best=score;cut=i}
+  }
+  if(!cut){probe+=330;continue}
+  ranges.push([begin,cut*hop])
+  probe=cut;begin=cut*hop
+ }
+ ranges.push([begin,pcm.length])
+ return ranges
+}
+
+export function shiftGrid(lines,samples){
+ const offset=samples/16000
+ const move=x=>({...x,start:ms(x.start+offset),end:ms(x.end+offset)})
+ return lines.map(line=>({...move(line),words:line.words.map(move)}))
+}

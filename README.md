@@ -1,4 +1,4 @@
-# Лад 0.7.2 · статическая сборка
+# Лад 0.7.3 · статическая сборка
 
 Вход через index.html на HTTPS либо localhost. Путь может включать подпапку. Дождитесь окончания первой загрузки для офлайн-кэша.
 В source.zip лежит исходный интерфейс. Для пересборки скопируйте в public из этой папки шрифт, лицензии, исходные сэмплы MP3, файлы модели, manifest.webmanifest, icon.svg, sw.js, voice.js, word-grid.js, focus.js, WASM и transformers.min.js. Восстановите зависимости и запустите npm run build. Обновите список в offline-assets.json и версию кэша через общий scripts/build-studio.mjs pages в рабочем проекте.
