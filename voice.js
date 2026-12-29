@@ -1,5 +1,5 @@
 import {focusVoice,vocalEntrance} from './focus.js'
-import {wordGrid,phraseWindows,shiftGrid} from './word-grid.js'
+import {boundedWindows,wordGrid,phraseWindows,shiftGrid} from './word-grid.js'
 import {env,pipeline} from './transformers.min.js';
 env.allowLocalModels=true;
 env.allowRemoteModels=false;
@@ -58,52 +58,63 @@ self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true,w
    }
   }
   if(!prepare(pcm)){postMessage({text:''});return}
-  let part=0
   const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true})
   const windowSize=alternate?16:lang==='ru'?28:18,stride=alternate||lang!=='ru'?3:4
-  const spans=windows?.length?windows.flatMap(([l,r])=>{
+  const initial=windows?.length?windows.flatMap(([l,r])=>{
    const begin=Math.max(0,l),end=Math.min(pcm.length,r)
    if(end-begin<3200)return []
    return phraseWindows(pcm.subarray(begin,end)).map(([a,b])=>[a+begin,b+begin])
   }):!alternate?phraseWindows(pcm):[[0,pcm.length]]
-  const count=spans.reduce((n,[a,b])=>n+Math.max(1,Math.ceil(((b-a)/16000-2*stride)/(windowSize-2*stride))),0)
-  const report=()=>postMessage({stage:'Вокал · фрагмент '+Math.min(part+1,count)+' из '+count,progress:.59+.39*Math.min(part/count,1)})
-  report()
-  const options={chunk_callback:()=>{part++;report()},chunk_length_s:windowSize,stride_length_s:stride,task:'transcribe',...(lang==='auto'?{}:{language:lang})}
+  const spans=boundedWindows(pcm,initial)
+  let indexNow=0
+  const report=()=>postMessage({stage:'Вокал · фрагмент '+(indexNow+1)+' из '+spans.length,progress:.59+.39*indexNow/spans.length})
+  const options={chunk_callback:report,chunk_length_s:windowSize,stride_length_s:stride,task:'transcribe',...(lang==='auto'?{}:{language:lang})}
   const format=rows=>rows.map(({start,end,text},i)=>(i+1)+'\n'+stamp(start)+' --> '+stamp(end)+'\n'+text).join('\n\n')
   const rows=[]
-  for(const [a,b] of spans){
-   const clip=pcm.subarray(a,b)
-   if(!clip.some(v=>Math.abs(v)>.0001)){part++;report();continue}
-   const previousPart=part
-   if(precision){
-    try{
-     const out=await model(clip,{...options,return_timestamps:'word'})
-     const intro=a===0?entrance:focus?vocalEntrance(clip):null
-     const marked=wordGrid(out.chunks,clip,intro)
-     if(marked.length){
-      rows.push(...shiftGrid(marked,a))
-      continue
+  let missed=0
+  for(const [index,[a,b]] of spans.entries()){
+   indexNow=index;report()
+   const before=rows.length
+   try{
+    const clip=pcm.subarray(a,b)
+    if(!clip.some(v=>Math.abs(v)>.0001))continue
+    if(precision){
+     try{
+      const out=await model(clip,{...options,return_timestamps:'word'})
+      const intro=a===0?entrance:focus?vocalEntrance(clip):null
+      const marked=wordGrid(out.chunks,clip,intro)
+      if(marked.length){
+       rows.push(...shiftGrid(marked,a))
+       continue
+      }
+     }catch{
+      postMessage({stage:'Метки слов недоступны · проверяем строки',progress:.59+.39*index/spans.length})
      }
-    }catch{
-     postMessage({stage:'Метки слов недоступны · проверяем строки',progress:.59+.39*Math.min(part/count,1)})
     }
-    part=previousPart
-   }
-   // Retry only this interval. A failed window cannot discard earlier word times.
-   const out=await model(clip,{...options,return_timestamps:true})
-   const limit=clip.length/16000
-   for(const [i,row] of out.chunks.entries()){
-    const [start,finish]=row.timestamp
-    const l=Math.max(0,start??0),r=Math.min(limit,finish??out.chunks[i+1]?.timestamp[0]??limit)
-    const text=row.text.trim().replace(/\s+/gu,' ')
-    if(start==null||!Number.isFinite(l+r)||l>=r||!text||!/[\p{L}\p{N}]/u.test(text))continue
-    if(!clip.subarray(Math.floor(l*16000),Math.ceil(r*16000)).some(v=>Math.abs(v)>.0001))continue
-    const t=l+a/16000,end=r+a/16000,prev=rows.at(-1)
-    if(prev&&prev.text.toLowerCase()===text.toLowerCase()&&t<prev.end-.12){prev.end=Math.max(end,prev.end);continue}
-    rows.push({start:t,end,text})
+    // Retry only this interval. A failed window cannot discard earlier word times.
+    const out=await model(clip,{...options,return_timestamps:true})
+    const limit=clip.length/16000
+    for(const [i,row] of out.chunks.entries()){
+     const [start,finish]=row.timestamp
+     const l=Math.max(0,start??0),r=Math.min(limit,finish??out.chunks[i+1]?.timestamp[0]??limit)
+     const text=row.text.trim().replace(/\s+/gu,' ')
+     if(start==null||!Number.isFinite(l+r)||l>=r||!text||!/[\p{L}\p{N}]/u.test(text))continue
+     if(!clip.subarray(Math.floor(l*16000),Math.ceil(r*16000)).some(v=>Math.abs(v)>.0001))continue
+     const t=l+a/16000,end=r+a/16000,prev=rows.at(-1)
+     if(prev&&prev.text.toLowerCase()===text.toLowerCase()&&t<prev.end-.12){prev.end=Math.max(end,prev.end);continue}
+     rows.push({start:t,end,text})
+    }
+   }catch(error){
+    if(spans.length===1)throw error
+    missed++
+   }finally{
+    if(spans.length>1){
+     const added=rows.slice(before)
+     postMessage({stage:'Проверено фрагментов · '+(index+1)+' из '+spans.length,progress:.59+.39*(index+1)/spans.length,partial:added.length?format(rows):undefined,marks:added.filter(r=>r.words?.length)})
+    }
    }
   }
-  postMessage({text:format(rows),marks:precision?rows.filter(r=>r.words?.length):undefined})
+  if(missed&&!rows.length)throw Error('Не удалось обработать фрагменты записи.')
+  postMessage({text:format(rows),missed,marks:precision?rows.filter(r=>r.words?.length):undefined})
  }catch(e){postMessage({error:String(e.message||e).slice(0,170)})}
 }

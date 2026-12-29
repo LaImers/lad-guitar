@@ -139,3 +139,30 @@ export function shiftGrid(lines,samples){
  const move=x=>({...x,start:ms(x.start+offset),end:ms(x.end+offset)})
  return lines.map(line=>({...move(line),words:line.words.map(move)}))
 }
+
+// In dense mixes a sustained valley may never occur. Bound the work sent to
+// a single decoder call. Choose the quietest 100 ms near the target boundary.
+export function boundedWindows(pcm,ranges){
+ const rate=16000,hop=320
+ const result=[]
+ for(const [a,b] of ranges){
+  if(b-a<=45*rate){result.push([a,b]);continue}
+  let from=a
+  while(b-from>27*rate){
+   const target=Math.min(b-8*rate,from+22*rate)
+   let cut=target,best=Infinity
+   for(let i=target-3*rate;i<=Math.min(target+3*rate,b-7*rate);i+=hop){
+    let energy=0
+    for(let j=i-800;j<i+800;j+=4){
+     const delta=pcm[j]-pcm[j-5]
+     energy+=delta*delta+.008*pcm[j]*pcm[j]
+    }
+    const score=energy*(1+.12*Math.abs(i-target)/rate)
+    if(score<best){best=score;cut=i}
+   }
+   result.push([from,cut]);from=cut
+  }
+  result.push([from,b])
+ }
+ return result
+}
