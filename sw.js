@@ -1,6 +1,6 @@
 const scope = self.registration.scope
 const prefix = 'lad-shell-' + new URL(scope).pathname + '-'
-const version = prefix + 'index-BQBOGMYe.js-index-CwmoUJVK.css'
+const version = prefix + 'index-CamOejKI.js-index-Cx-IT5mn.css'
 const manifest = new URL('offline-assets.json',scope).href
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const r=await fetch(manifest,{cache:'no-store'})
@@ -23,6 +23,10 @@ self.addEventListener('fetch',event=>{
   const shell=await caches.open(version)
   const hit=await shell.match(req,{ignoreSearch:true})
   if(hit)return hit
+  if(/^(?:[a-z_]+\.json|[a-z_]+\.onnx\d+\.bin|ort-wasm(?:-simd)?\.wasm|transformers\.min\.js)(?:\?|$)/.test(rel)){
+   const saved=await caches.match(req,{cacheName:'lad-voice-v1-'+new URL(scope).pathname,ignoreSearch:true})
+   if(saved)return saved
+  }
   if(req.mode==='navigate')return (await shell.match(scope))||fetch(req)
   return fetch(req)
  })())

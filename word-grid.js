@@ -25,7 +25,7 @@ export function activity(pcm,sr=16000){
  return {rms,threshold}
 }
 const ms=x=>Math.round(x*1000)/1000
-export function wordGrid(chunks,pcm){
+export function wordGrid(chunks,pcm,entrance=null){
  const duration=pcm.length/16000
  const {rms,threshold}=activity(pcm)
  const words=chunks.filter(c=>c.text?.trim()&&Number.isFinite(c.timestamp?.[0])&&c.timestamp[0]<duration+.2)
@@ -38,6 +38,11 @@ export function wordGrid(chunks,pcm){
   let start=starts[i],end=raw.timestamp[1]
   if(!Number.isFinite(end)||end<=start+.025)end=next
   end=Math.min(end,next)
+  // The model often assigns the first token to zero, including the intro.
+  // Never move it across the following token or trim normal short words.
+  if(i===0&&Number.isFinite(entrance)&&entrance>start+.12&&entrance<=end+.18&&end-start>.28){
+   start=Math.min(entrance,end-.115)
+  }
   // Remove leading and trailing silence only when there is audible support.
   let a=Math.floor(start*100),b=Math.min(rms.length,Math.ceil(end*100))-1
   while(a<=b&&rms[a]<threshold)a++

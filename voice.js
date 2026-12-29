@@ -1,3 +1,4 @@
+import {focusVoice,vocalEntrance} from './focus.js'
 import {wordGrid} from './word-grid.js'
 import {env,pipeline} from './transformers.min.js';
 env.allowLocalModels=true;
@@ -44,8 +45,18 @@ function prepare(pcm){
  }
  return true
 }
-self.onmessage=async({data:{pcm,lang,alternate=false,precision=true}})=>{
+self.onmessage=async({data:{pcm,lang,alternate=false,precision=true,focus=true}})=>{
  try{
+  let entrance=null
+  if(focus){
+   const filtered=focusVoice(pcm,v=>postMessage({stage:'Ослабляем сопровождение · '+Math.floor(100*v)+'%',progress:.32+.03*v}))
+   if(filtered!==pcm){
+    // Use the same signed 16-bit scale as the WAV path and bound inverse-FFT peaks.
+    for(let i=0;i<filtered.length;i++)filtered[i]=Math.round(32767*Math.max(-1,Math.min(1,filtered[i])))/32768
+    pcm=filtered
+    entrance=vocalEntrance(pcm)
+   }
+  }
   if(!prepare(pcm)){postMessage({text:''});return}
   let part=0
   const model=await pipeline('automatic-speech-recognition','whisper-base',{quantized:true})
@@ -59,7 +70,7 @@ self.onmessage=async({data:{pcm,lang,alternate=false,precision=true}})=>{
   if(precision){
    try{
     const out=await model(pcm,{...options,return_timestamps:'word'})
-    const rows=wordGrid(out.chunks,pcm)
+    const rows=wordGrid(out.chunks,pcm,entrance)
     if(rows.length){
      postMessage({text:format(rows),marks:rows})
      return
