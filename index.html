@@ -1,3 +1,17 @@
-<!doctype html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#0b2426"/><meta name="description" content="Лад определяет текст, аккорды, темп и рисунок боя по аудио."/><link rel="icon" href="./icon.svg" type="image/svg+xml"/><link rel="manifest" href="./manifest.webmanifest"/><title>Лад · Аудиостудия</title>  <script type="module" crossorigin src="./index-Ct83AdyD.js"></script>
+<!doctype html><html lang="ru"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#f3f0ff"/><meta name="description" content="Лад определяет текст, аккорды, темп и рисунок боя по аудио."/><link rel="icon" href="./icon.svg" type="image/svg+xml"/><link rel="manifest" href="./manifest.webmanifest"/><title>Лад · Аудиостудия</title>  <script type="module" crossorigin src="./index-BEUWZNBa.js"></script>
   <link rel="stylesheet" crossorigin href="./index-CBfbVj2_.css">
-</head><body><noscript>Для работы «Лада» включите JavaScript в браузере.</noscript><div id="root"></div></body></html>
+</head><body><noscript>Для работы «Лада» включите JavaScript в браузере.</noscript><div id="root"><section id="lad-load" style="font:16px/1.5 system-ui;color:#281a55;background:#f3f0ff;padding:24px;border-radius:22px;max-width:31rem;margin:10vh auto"><strong>Лад · Аудиостудия</strong>
+<p role="status">Открываем студию…</p>
+<div hidden><p>Загрузка затянулась. Проверьте соединение и повторите попытку. Сохранённые в браузере разборы останутся на месте.</p><button style="cursor:pointer;background:#5636c7;border:0;border-radius:16px;padding:12px 18px;font:inherit;color:white" type="button">Загрузить снова</button></div></section></div>
+<script>
+(function(){
+ const box=document.getElementById('lad-load')
+ const slow=()=>{if(box.isConnected){box.querySelector('div').hidden=false;box.querySelector('[role=status]').textContent='Студия ещё не открылась'}}
+ box.querySelector('button').onclick=()=>location.reload()
+ const timer=setTimeout(slow,12000)
+ function fail(e){if(e.target instanceof HTMLScriptElement&&e.target.type==='module')slow()}
+ window.addEventListener('error',fail,true)
+ const observer=new MutationObserver(()=>{if(!box.isConnected){clearTimeout(timer);window.removeEventListener('error',fail,true);observer.disconnect()}})
+ observer.observe(document.getElementById('root'),{childList:true})
+})()
+</script></body></html>
